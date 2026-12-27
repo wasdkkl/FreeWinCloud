@@ -1,0 +1,103 @@
+name: FreeWinCloud File Manager
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Pilih operasi"
+        required: true
+        type: choice
+        options:
+          - index
+          - package
+
+permissions:
+  contents: read
+
+jobs:
+  file-manager:
+    runs-on: windows-2025
+
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v4
+
+      - name: Prepare Directories
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "reports" | Out-Null
+          New-Item -ItemType Directory -Force "storage/data" | Out-Null
+          New-Item -ItemType Directory -Force "storage/config" | Out-Null
+
+      - name: Build Storage Index
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          $files = Get-ChildItem "storage" -File -Recurse |
+            Where-Object { $_.Name -ne ".gitkeep" }
+
+          $items = foreach ($file in $files) {
+            $relative = $file.FullName.Substring($root.Length + 1)
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+
+            [PSCustomObject]@{
+              name = $file.Name
+              path = $relative.Replace("\", "/")
+              size_bytes = $file.Length
+              sha256 = $hash
+            }
+          }
+
+          $totalBytes = ($items | Measure-Object -Property size_bytes -Sum).Sum
+          if ($null -eq $totalBytes) {
+            $totalBytes = 0
+          }
+
+          $index = [PSCustomObject]@{
+            name = "FreeWinCloud"
+            version = 2
+            generated_at = (Get-Date).ToUniversalTime().ToString("o")
+            file_count = @($items).Count
+            total_size_bytes = $totalBytes
+            files = @($items)
+          }
+
+          $index | ConvertTo-Json -Depth 8 |
+            Set-Content "reports/storage-index.json" -Encoding UTF8
+
+          Write-Host "Files found: $(@($items).Count)"
+          Write-Host "Total size: $totalBytes bytes"
+          Write-Host "Storage index created."
+
+      - name: Create Storage Package
+        if: inputs.operation == 'package'
+        shell: pwsh
+        run: |
+          if (Test-Path "reports/FreeWinCloud-Files.zip") {
+            Remove-Item "reports/FreeWinCloud-Files.zip" -Force
+          }
+
+          Compress-Archive `
+            -Path "storage/*" `
+            -DestinationPath "reports/FreeWinCloud-Files.zip" `
+            -CompressionLevel Optimal
+
+          $zip = Get-Item "reports/FreeWinCloud-Files.zip"
+          Write-Host "Package created: $($zip.Length) bytes"
+
+      - name: Upload Storage Index
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeWinCloud-Index
+          path: reports/storage-index.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload Storage Package
+        if: inputs.operation == 'package'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeWinCloud-Files
+          path: reports/FreeWinCloud-Files.zip
+          retention-days: 7
+          if-no-files-found: error

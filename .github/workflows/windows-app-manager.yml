@@ -1,0 +1,80 @@
+
+name: FreeWinCloud Application Manager
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-apps:
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Initialize
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force reports
+          "FREEWINCLOUD APPLICATION REPORT" |
+            Out-File reports/apps-report.txt
+
+      - name: Install Applications
+        shell: pwsh
+        run: |
+          $apps = @(
+            "googlechrome",
+            "vlc",
+            "7zip",
+            "steam"
+          )
+
+          foreach ($app in $apps) {
+            Write-Host "Installing $app..."
+
+            choco install $app -y --no-progress
+
+            if ($LASTEXITCODE -eq 0) {
+              "SUCCESS: $app" |
+                Out-File reports/apps-report.txt -Append
+            }
+            else {
+              "FAILED: $app (exit $LASTEXITCODE)" |
+                Out-File reports/apps-report.txt -Append
+            }
+          }
+
+      - name: Check Installed Packages
+        if: always()
+        shell: pwsh
+        run: |
+          choco list --limit-output |
+            Out-File reports/installed-packages.txt
+
+          Get-PSDrive -PSProvider FileSystem |
+            Format-Table -AutoSize |
+            Out-File reports/storage-report.txt
+
+      - name: Roblox Compatibility
+        if: always()
+        shell: pwsh
+        run: |
+          @"
+          Roblox Desktop:
+          NOT TESTED
+
+          Windows Server 2025 runner is a
+          temporary automation environment.
+          Desktop gaming compatibility is not
+          guaranteed.
+          "@ | Out-File reports/roblox-status.txt
+
+      - name: Upload Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeWinCloud-Application-Reports
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 7

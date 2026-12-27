@@ -1,11 +1,11 @@
 
-name: FreeWinCloud Storage Manager
+name: FreeWinCloud Storage Engine
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Choose storage operation"
+        description: "Storage operation"
         required: true
         type: choice
         options:
@@ -13,7 +13,7 @@ on:
           - restore
 
       source_run_id:
-        description: "Run ID for restore"
+        description: "Backup run ID (required for restore)"
         required: false
         type: string
 
@@ -29,70 +29,69 @@ jobs:
       - name: Checkout Project
         uses: actions/checkout@v4
 
-      - name: Prepare Storage
+      - name: Prepare Storage Directories
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force storage-data
-          New-Item -ItemType Directory -Force reports
+          $folders = @(
+            "storage/config",
+            "storage/data",
+            "storage/backups",
+            "reports"
+          )
 
-      - name: Backup Storage
+          foreach ($folder in $folders) {
+            New-Item -ItemType Directory -Force $folder | Out-Null
+          }
+
+          Write-Host "Storage directories ready."
+
+      - name: Validate Restore Input
+        if: inputs.operation == 'restore'
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace("${{ inputs.source_run_id }}")) {
+            throw "Restore requires a source run ID."
+          }
+
+      - name: Create Backup
         if: inputs.operation == 'backup'
         shell: pwsh
         run: |
-          @"
-          FreeWinCloud Backup
-          Created: $(Get-Date -Format o)
-          "@ | Out-File storage-data/backup-info.txt
+          $stage = "backup-stage"
 
-          if (Test-Path "config") {
-            Copy-Item config storage-data/config -Recurse -Force
-          } else {
-            Write-Host "Config folder not found. Skipping."
+          New-Item -ItemType Directory -Force "$stage/config" | Out-Null
+          New-Item -ItemType Directory -Force "$stage/data" | Out-Null
+
+          Copy-Item "storage/manifest.json" "$stage/manifest.json" -Force
+
+          Copy-Item "storage/config/*" "$stage/config/" -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item "storage/data/*" "$stage/data/" -Recurse -Force -ErrorAction SilentlyContinue
+
+          @"
+          FreeWinCloud Storage Backup
+          Created: $(Get-Date -Format o)
+          Repository: ${{ github.repository }}
+          Commit: ${{ github.sha }}
+          "@ | Set-Content "$stage/backup-info.txt"
+
+          $files = Get-ChildItem $stage -File -Recurse
+
+          $checksums = foreach ($file in $files) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+            $relative = $file.FullName.Substring((Resolve-Path $stage).Path.Length + 1)
+            "$hash  $relative"
           }
 
-          Copy-Item storage/manifest.json storage-data/manifest.json -Force
+          $checksums | Set-Content "$stage/SHA256SUMS.txt"
 
           Compress-Archive `
-            -Path storage-data/* `
-            -DestinationPath reports/FreeWinCloud-Backup.zip `
+            -Path "$stage/*" `
+            -DestinationPath "reports/FreeWinCloud-Backup.zip" `
             -Force
 
-          Get-FileHash reports/FreeWinCloud-Backup.zip -Algorithm SHA256 |
-            Format-List
+          Get-FileHash "reports/FreeWinCloud-Backup.zip" -Algorithm SHA256
 
-          Write-Host "Backup archive created successfully."
-
-      - name: Restore Storage
-        if: inputs.operation == 'restore'
-        uses: actions/download-artifact@v4
-        with:
-          name: FreeWinCloud-Backup
-          path: restored
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Extract and Verify Backup
-        if: inputs.operation == 'restore'
-        shell: pwsh
-        run: |
-          $archive = Get-ChildItem restored -Filter "*.zip" -Recurse |
-            Select-Object -First 1
-
-          if (-not $archive) {
-            throw "Backup ZIP not found."
-          }
-
-          New-Item -ItemType Directory -Force restored/extracted
-
-          Expand-Archive `
-            -Path $archive.FullName `
-            -DestinationPath restored/extracted `
-            -Force
-
-          Get-ChildItem restored/extracted -Recurse |
-            Select-Object FullName, Length
-
-          Write-Host "Backup extracted successfully."
+          Write-Host "Backup created successfully."
 
       - name: Upload Backup
         if: inputs.operation == 'backup'
@@ -100,5 +99,75 @@ jobs:
         with:
           name: FreeWinCloud-Backup
           path: reports/FreeWinCloud-Backup.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Download Previous Backup
+        if: inputs.operation == 'restore'
+        uses: actions/download-artifact@v4
+        with:
+          name: FreeWinCloud-Backup
+          path: downloaded
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Extract and Verify Backup
+        if: inputs.operation == 'restore'
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem downloaded -Filter "*.zip" -Recurse |
+            Select-Object -First 1
+
+          if (-not $archive) {
+            throw "Backup archive not found."
+          }
+
+          New-Item -ItemType Directory -Force "restored" | Out-Null
+
+          Expand-Archive `
+            -Path $archive.FullName `
+            -DestinationPath "restored" `
+            -Force
+
+          $checksumFile = "restored/SHA256SUMS.txt"
+
+          if (-not (Test-Path $checksumFile)) {
+            throw "Checksum manifest missing."
+          }
+
+          $base = (Resolve-Path "restored").Path
+
+          foreach ($line in Get-Content $checksumFile) {
+            if ($line -match '^([A-Fa-f0-9]{64})\s+(.+)$') {
+              $expected = $Matches[1]
+              $relative = $Matches[2]
+              $target = Join-Path $base $relative
+
+              if (-not (Test-Path $target)) {
+                throw "Missing file: $relative"
+              }
+
+              $actual = (Get-FileHash $target -Algorithm SHA256).Hash
+
+              if ($actual -ne $expected) {
+                throw "Checksum mismatch: $relative"
+              }
+
+              Write-Host "Verified: $relative"
+            }
+          }
+
+          if (-not (Test-Path "restored/manifest.json")) {
+            throw "Manifest missing from backup."
+          }
+
+          Write-Host "Restore and integrity verification successful."
+
+      - name: Upload Restored Files
+        if: inputs.operation == 'restore'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeWinCloud-Restored
+          path: restored/
           retention-days: 7
           if-no-files-found: error

@@ -1,0 +1,25 @@
+
+{
+  "project": "FreeWinCloud",
+  "storage_version": 1,
+  "target_capacity_gb": 50,
+  "storage_backend": "github_actions_artifacts",
+  "backup_policy": {
+    "automatic": false,
+    "retention_days": 7,
+    "compression": true
+  },
+  "directories": [
+    "Documents",
+    "Downloads",
+    "Configurations",
+    "ApplicationData"
+  ],
+  "applications": [
+    "Google Chrome",
+    "VLC Media Player",
+    "7-Zip",
+    "Steam",
+    "Roblox Desktop"
+  ]
+}

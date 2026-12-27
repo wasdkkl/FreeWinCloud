@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "applications": [
+    {
+      "name": "Google Chrome",
+      "status": "planned"
+    },
+    {
+      "name": "VLC Media Player",
+      "status": "planned"
+    },
+    {
+      "name": "7-Zip",
+      "status": "planned"
+    },
+    {
+      "name": "Steam",
+      "status": "planned"
+    },
+    {
+      "name": "Roblox Desktop",
+      "status": "planned"
+    }
+  ]
+}

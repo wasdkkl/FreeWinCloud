@@ -1,1 +1,83 @@
 
+name: FreeWinCloud Storage Manager
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Choose storage operation"
+        required: true
+        type: choice
+        options:
+          - backup
+          - restore
+
+      source_run_id:
+        description: "Run ID for restore"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  storage:
+    runs-on: windows-2025
+
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v4
+
+      - name: Prepare Storage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force storage-data
+          New-Item -ItemType Directory -Force reports
+
+      - name: Backup Storage
+        if: inputs.operation == 'backup'
+        shell: pwsh
+        run: |
+          @"
+          FreeWinCloud Backup
+          Created: $(Get-Date -Format o)
+          "@ | Out-File storage-data/backup-info.txt
+
+          Copy-Item config storage-data/config `
+            -Recurse -Force
+
+          Copy-Item storage/manifest.json `
+            storage-data/manifest.json -Force
+
+          Compress-Archive `
+            -Path storage-data/* `
+            -DestinationPath reports/FreeWinCloud-Backup.zip `
+            -Force
+
+          Write-Host "Backup archive created."
+
+      - name: Restore Storage
+        if: inputs.operation == 'restore'
+        uses: actions/download-artifact@v4
+        with:
+          name: FreeWinCloud-Backup
+          path: restored
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Inspect Restored Files
+        if: inputs.operation == 'restore'
+        shell: pwsh
+        run: |
+          Get-ChildItem restored -Recurse |
+            Select-Object FullName, Length
+
+      - name: Upload Backup
+        if: inputs.operation == 'backup'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeWinCloud-Backup
+          path: reports/FreeWinCloud-Backup.zip
+          retention-days: 7
+          if-no-files-found: error

@@ -44,18 +44,23 @@ jobs:
           Created: $(Get-Date -Format o)
           "@ | Out-File storage-data/backup-info.txt
 
-          Copy-Item config storage-data/config `
-            -Recurse -Force
+          if (Test-Path "config") {
+            Copy-Item config storage-data/config -Recurse -Force
+          } else {
+            Write-Host "Config folder not found. Skipping."
+          }
 
-          Copy-Item storage/manifest.json `
-            storage-data/manifest.json -Force
+          Copy-Item storage/manifest.json storage-data/manifest.json -Force
 
           Compress-Archive `
             -Path storage-data/* `
             -DestinationPath reports/FreeWinCloud-Backup.zip `
             -Force
 
-          Write-Host "Backup archive created."
+          Get-FileHash reports/FreeWinCloud-Backup.zip -Algorithm SHA256 |
+            Format-List
+
+          Write-Host "Backup archive created successfully."
 
       - name: Restore Storage
         if: inputs.operation == 'restore'
@@ -66,12 +71,28 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Inspect Restored Files
+      - name: Extract and Verify Backup
         if: inputs.operation == 'restore'
         shell: pwsh
         run: |
-          Get-ChildItem restored -Recurse |
+          $archive = Get-ChildItem restored -Filter "*.zip" -Recurse |
+            Select-Object -First 1
+
+          if (-not $archive) {
+            throw "Backup ZIP not found."
+          }
+
+          New-Item -ItemType Directory -Force restored/extracted
+
+          Expand-Archive `
+            -Path $archive.FullName `
+            -DestinationPath restored/extracted `
+            -Force
+
+          Get-ChildItem restored/extracted -Recurse |
             Select-Object FullName, Length
+
+          Write-Host "Backup extracted successfully."
 
       - name: Upload Backup
         if: inputs.operation == 'backup'

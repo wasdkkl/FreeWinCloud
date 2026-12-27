@@ -1,0 +1,49 @@
+
+name: FreeWinCloud Windows Environment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: windows-2025
+
+    steps:
+      - name: Initialize
+        shell: pwsh
+        run: |
+          Write-Host "================================"
+          Write-Host "     FREE WIN CLOUD"
+          Write-Host "================================"
+
+      - name: Windows Information
+        shell: pwsh
+        run: |
+          Get-ComputerInfo |
+            Select-Object WindowsProductName,
+                          WindowsVersion,
+                          OsArchitecture
+
+      - name: CPU Information
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor |
+            Select-Object Name, NumberOfCores
+
+      - name: RAM Information
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem |
+            Select-Object TotalVisibleMemorySize,
+                          FreePhysicalMemory
+
+      - name: Storage Information
+        shell: pwsh
+        run: |
+          Get-PSDrive -PSProvider FileSystem
+
+      - name: Complete
+        run: echo "Windows inspection completed!"

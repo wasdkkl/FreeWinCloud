@@ -24,7 +24,6 @@ jobs:
         shell: pwsh
         run: |
           $apps = @(
-            "googlechrome",
             "vlc",
             "7zip",
             "steam"
@@ -43,6 +42,45 @@ jobs:
               "FAILED: $app (exit $LASTEXITCODE)" |
                 Out-File reports/apps-report.txt -Append
             }
+          }
+      
+      - name: Install Google Chrome Official
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $url = "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
+          $file = "$env:RUNNER_TEMP\chrome.msi"
+
+          Invoke-WebRequest -Uri $url -OutFile $file
+
+          $signature = Get-AuthenticodeSignature $file
+
+          if ($signature.Status -ne "Valid") {
+            throw "Chrome digital signature is invalid"
+          }
+
+          if ($signature.SignerCertificate.Subject -notmatch "Google LLC") {
+            throw "Unexpected Chrome publisher"
+          }
+
+          Write-Host "Google digital signature verified."
+
+          $process = Start-Process msiexec.exe `
+            -ArgumentList "/i `"$file`" /qn /norestart" `
+            -Wait -PassThru
+
+          if ($process.ExitCode -notin @(0, 3010)) {
+            throw "Chrome installation failed: $($process.ExitCode)"
+          }
+
+          $chrome = "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe"
+
+          if (Test-Path $chrome) {
+            & $chrome --version
+          }
+          else {
+            throw "Chrome executable not found"
           }
 
       - name: Check Installed Packages
